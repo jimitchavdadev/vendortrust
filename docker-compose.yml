@@ -1,0 +1,26 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: vendortrust-postgres
+    environment:
+      POSTGRES_USER: vendortrust
+      POSTGRES_PASSWORD: vendortrust_dev
+      POSTGRES_DB: vendortrust
+    ports:
+      - "5512:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vendortrust -d vendortrust"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: vendortrust-redis
+    ports:
+      - "6392:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
