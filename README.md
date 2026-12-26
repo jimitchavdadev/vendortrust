@@ -129,3 +129,7 @@ cd apps/api && PYTHONPATH=. .venv/bin/pytest -v
 ## Contribution Guidelines
 
 Branch from `dev`, keep source files `<= 200` lines, and verify `pytest` and `nuxt build` before submitting changes.
+
+## License
+
+Copyright 2026 Jimit Chavda. Licensed under the [Apache License, Version 2.0](LICENSE).
