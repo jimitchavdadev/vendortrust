@@ -41,3 +41,12 @@ def get_current_user(
     if not user or not user.active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Inactive user")
     return user
+
+
+def require_roles(*allowed_roles: str):
+    """Dependency factory enforcing RBAC against User.role."""
+    def _checker(user: User = Depends(get_current_user)) -> User:
+        if user.role not in allowed_roles:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient role permissions")
+        return user
+    return _checker

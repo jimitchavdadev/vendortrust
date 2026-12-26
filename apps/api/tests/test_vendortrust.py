@@ -78,3 +78,32 @@ def test_supplier_scorecard_and_corrective_action_workflow(client: TestClient):
     )
     assert rev.status_code == 200
     assert rev.json()["status"] == "VERIFIED"
+
+    # Reject defects exceeding received units
+    bad_del = client.post(
+        f"/api/suppliers/{sup_id}/deliveries",
+        headers=headers,
+        json={"po_reference": "PO-BAD", "days_late": 0, "units_received": 10, "units_defective": 15},
+    )
+    assert bad_del.status_code == 422
+
+    # Price variance update & 404 handling
+    price_res = client.post(
+        f"/api/suppliers/{sup_id}/prices",
+        headers=headers,
+        json={"item_sku": "SKU-99", "unit_price": 120.0, "baseline_price": 100.0},
+    )
+    assert price_res.status_code == 201
+    assert price_res.json()["metrics"]["price_variance_pct"] == 20.0
+
+    assert client.get("/api/suppliers/999999/scorecard", headers=headers).status_code == 404
+    assert client.post("/api/suppliers", headers=headers, json={"code": "SUP-TST", "name": "Dup", "category": "Metals"}).status_code == 409
+
+    # RBAC: standard ANALYST cannot verify/close CAPA actions
+    db = TestingSessionLocal()
+    db.add(User(email="junior@vendortrust.local", name="Junior", password_hash=hash_password("Vendor123!"), role="ANALYST"))
+    db.commit()
+    db.close()
+    j_login = client.post("/api/auth/login", json={"email": "junior@vendortrust.local", "password": "Vendor123!"})
+    j_headers = {"Authorization": f"Bearer {j_login.json()['access_token']}"}
+    assert client.patch(f"/api/actions/{act_id}/review", headers=j_headers, json={"status": "CLOSED"}).status_code == 403

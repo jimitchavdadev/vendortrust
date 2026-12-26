@@ -1,7 +1,8 @@
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 from app.core.database import get_db
-from app.core.security import create_access_token, get_current_user, verify_password
+from app.core.security import create_access_token, get_current_user, require_roles, verify_password
 from app.models.entities import CorrectiveAction, DeliveryRecord, PriceHistory, Supplier, User
 from app.schemas.dto import (
     CorrectiveActionCreate,
@@ -18,7 +19,7 @@ router = APIRouter()
 
 @router.get("/health")
 def health(db: Session = Depends(get_db)):
-    db.execute("SELECT 1" if False else __import__("sqlalchemy").text("SELECT 1"))
+    db.execute(text("SELECT 1"))
     return {"status": "ok", "service": "vendortrust-api"}
 
 
@@ -136,7 +137,12 @@ def create_action(supplier_id: int, payload: CorrectiveActionCreate, db: Session
 
 
 @router.patch("/actions/{action_id}/review")
-def review_action(action_id: int, payload: CorrectiveActionReview, db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+def review_action(
+    action_id: int,
+    payload: CorrectiveActionReview,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_roles("LEAD_ANALYST", "ADMIN")),
+):
     action = db.get(CorrectiveAction, action_id)
     if not action:
         raise HTTPException(status_code=404, detail="Corrective action not found")

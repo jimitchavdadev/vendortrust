@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class LoginRequest(BaseModel):
@@ -20,6 +20,12 @@ class DeliveryCreate(BaseModel):
     days_late: int = Field(ge=0, le=365)
     units_received: int = Field(gt=0)
     units_defective: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def validate_defects_lte_received(self) -> "DeliveryCreate":
+        if self.units_defective > self.units_received:
+            raise ValueError("units_defective cannot exceed units_received")
+        return self
 
 
 class PriceCreate(BaseModel):
