@@ -1,16 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-
-interface Supplier {
-  id: number;
-  code: string;
-  name: string;
-  category: string;
-  country: string;
-  compliance_verified: boolean;
-  reliability_score: number;
-  risk_tier: string;
-}
+import { vendorReq, type Supplier } from './composables/useVendorApi';
 
 const config = useRuntimeConfig();
 const api = config.public.apiUrl as string;
@@ -19,24 +9,20 @@ const token = ref<string | null>(null);
 const email = ref('analyst@vendortrust.local');
 const password = ref('Vendor123!');
 const errorMsg = ref<string | null>(null);
-
 const suppliers = ref<Supplier[]>([]);
 const selected = ref<any>(null);
-const poRef = ref('PO-999');
-const daysLate = ref(0);
-const unitsReceived = ref(100);
-const unitsDefective = ref(0);
-const actionTitle = ref('');
+const supCode = ref('');
+const supName = ref('');
+const supCategory = ref('Components');
 
-async function req<T>(path: string, opts: RequestInit = {}): Promise<T> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (token.value) headers.Authorization = `Bearer ${token.value}`;
-  const res = await fetch(`${api}${path}`, { ...opts, headers });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(err.detail || 'Request failed');
-  }
-  return res.json();
+const req = <T>(path: string, opts: RequestInit = {}) => vendorReq<T>(api, token.value, path, opts);
+
+function logout() {
+  token.value = null;
+  selected.value = null;
+  suppliers.value = [];
+  errorMsg.value = null;
+  localStorage.removeItem('vendortrust_token');
 }
 
 async function login() {
@@ -56,43 +42,40 @@ async function login() {
 
 async function loadSuppliers() {
   suppliers.value = await req<Supplier[]>('/suppliers');
-  if (suppliers.value.length && !selected.value) {
-    await selectSupplier(suppliers.value[0].id);
-  }
+  if (suppliers.value.length && !selected.value) await selectSupplier(suppliers.value[0].id);
 }
 
 async function selectSupplier(id: number) {
   selected.value = await req(`/suppliers/${id}/scorecard`);
 }
 
-async function addDelivery() {
+async function createSupplier() {
+  if (!supCode.value.trim() || !supName.value.trim()) return;
+  errorMsg.value = null;
+  try {
+    const created = await req<Supplier>('/suppliers', {
+      method: 'POST',
+      body: JSON.stringify({ code: supCode.value, name: supName.value, category: supCategory.value }),
+    });
+    supCode.value = '';
+    supName.value = '';
+    await loadSuppliers();
+    await selectSupplier(created.id);
+  } catch (e: any) {
+    errorMsg.value = e.message;
+  }
+}
+
+async function mutate(path: string, method: string, body: unknown, reloadList = false) {
   if (!selected.value) return;
-  await req(`/suppliers/${selected.value.supplier.id}/deliveries`, {
-    method: 'POST',
-    body: JSON.stringify({
-      po_reference: poRef.value,
-      days_late: Number(daysLate.value),
-      units_received: Number(unitsReceived.value),
-      units_defective: Number(unitsDefective.value),
-    }),
-  });
-  await loadSuppliers();
-  await selectSupplier(selected.value.supplier.id);
-}
-
-async function addAction() {
-  if (!selected.value || !actionTitle.value.trim()) return;
-  await req(`/suppliers/${selected.value.supplier.id}/actions`, {
-    method: 'POST',
-    body: JSON.stringify({ title: actionTitle.value, severity: 'HIGH', owner_name: 'Nadia Chen' }),
-  });
-  actionTitle.value = '';
-  await selectSupplier(selected.value.supplier.id);
-}
-
-async function reviewAction(id: number, status: string) {
-  await req(`/actions/${id}/review`, { method: 'PATCH', body: JSON.stringify({ status }) });
-  await selectSupplier(selected.value.supplier.id);
+  errorMsg.value = null;
+  try {
+    await req(path, { method, body: JSON.stringify(body) });
+    if (reloadList) await loadSuppliers();
+    await selectSupplier(selected.value.supplier.id);
+  } catch (e: any) {
+    errorMsg.value = e.message;
+  }
 }
 
 onMounted(async () => {
@@ -123,12 +106,24 @@ onMounted(async () => {
           <h1 class="text-xl font-semibold">VendorTrust Scorecards</h1>
           <p class="text-sm text-slate-600">ML-assisted supplier risk, delivery timeliness, defect rates & CAPA reviews.</p>
         </div>
-        <button class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs" @click="token = null">Sign Out</button>
+        <button class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs" @click="logout">Sign Out</button>
       </header>
 
+      <div v-if="errorMsg" role="alert" class="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700">{{ errorMsg }}</div>
+
       <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <aside class="rounded-xl bg-white border border-slate-200 p-4 space-y-2">
+        <aside class="rounded-xl bg-white border border-slate-200 p-4 space-y-3">
           <h2 class="text-sm font-semibold text-slate-700">Suppliers</h2>
+          <form class="space-y-2 border-b border-slate-100 pb-3" @submit.prevent="createSupplier">
+            <div class="grid grid-cols-2 gap-2">
+              <input v-model="supCode" placeholder="Code (e.g. SUP-NEW)" required class="rounded border border-slate-300 px-2 py-1 text-xs" />
+              <input v-model="supCategory" placeholder="Category" required class="rounded border border-slate-300 px-2 py-1 text-xs" />
+            </div>
+            <div class="flex gap-2">
+              <input v-model="supName" placeholder="New supplier name" required class="min-w-0 flex-1 rounded border border-slate-300 px-2 py-1 text-xs" />
+              <button type="submit" class="rounded bg-indigo-700 text-white px-2.5 py-1 text-xs font-medium">Add</button>
+            </div>
+          </form>
           <button
             v-for="s in suppliers"
             :key="s.id"
@@ -144,48 +139,14 @@ onMounted(async () => {
           </button>
         </aside>
 
-        <section v-if="selected" class="lg:col-span-2 space-y-6">
-          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div class="rounded-xl bg-white border border-slate-200 p-4">
-              <p class="text-xs text-slate-500">Reliability</p>
-              <p class="text-2xl font-semibold text-indigo-700">{{ selected.metrics.reliability_score }}</p>
-            </div>
-            <div class="rounded-xl bg-white border border-slate-200 p-4">
-              <p class="text-xs text-slate-500">On-Time Rate</p>
-              <p class="text-2xl font-semibold">{{ selected.metrics.on_time_rate }}%</p>
-            </div>
-            <div class="rounded-xl bg-white border border-slate-200 p-4">
-              <p class="text-xs text-slate-500">Defect Rate</p>
-              <p class="text-2xl font-semibold">{{ selected.metrics.defect_rate_pct }}%</p>
-            </div>
-            <div class="rounded-xl bg-white border border-slate-200 p-4">
-              <p class="text-xs text-slate-500">ML Risk Prob</p>
-              <p class="text-2xl font-semibold">{{ selected.metrics.risk_probability }}</p>
-            </div>
-          </div>
-
-          <form class="rounded-xl bg-white border border-slate-200 p-4 grid grid-cols-2 sm:grid-cols-5 gap-2" @submit.prevent="addDelivery">
-            <input v-model="poRef" placeholder="PO Ref" class="rounded border border-slate-300 px-2 py-1.5 text-sm" />
-            <input v-model.number="daysLate" type="number" min="0" placeholder="Days Late" class="rounded border border-slate-300 px-2 py-1.5 text-sm" />
-            <input v-model.number="unitsReceived" type="number" min="1" placeholder="Units" class="rounded border border-slate-300 px-2 py-1.5 text-sm" />
-            <input v-model.number="unitsDefective" type="number" min="0" placeholder="Defects" class="rounded border border-slate-300 px-2 py-1.5 text-sm" />
-            <button type="submit" class="rounded bg-indigo-700 text-white text-sm font-medium px-3 py-1.5">Log Delivery</button>
-          </form>
-
-          <div class="rounded-xl bg-white border border-slate-200 p-4 space-y-3">
-            <h3 class="font-semibold text-sm">Corrective Actions</h3>
-            <form class="flex gap-2" @submit.prevent="addAction">
-              <input v-model="actionTitle" placeholder="New corrective action..." class="flex-1 rounded border border-slate-300 px-3 py-1.5 text-sm" />
-              <button type="submit" class="rounded bg-slate-900 text-white px-3 py-1.5 text-sm">Open CAPA</button>
-            </form>
-            <ul class="divide-y divide-slate-100 text-sm">
-              <li v-for="a in selected.actions" :key="a.id" class="py-2 flex items-center justify-between gap-2">
-                <span>{{ a.title }} <span class="font-mono text-xs text-slate-500">({{ a.status }})</span></span>
-                <button v-if="a.status === 'OPEN'" class="rounded bg-emerald-700 text-white px-2 py-1 text-xs" @click="reviewAction(a.id, 'VERIFIED')">Verify</button>
-              </li>
-            </ul>
-          </div>
-        </section>
+        <ScorecardPanel
+          v-if="selected"
+          :selected="selected"
+          @add-delivery="(p) => mutate(`/suppliers/${selected.supplier.id}/deliveries`, 'POST', p, true)"
+          @add-price="(p) => mutate(`/suppliers/${selected.supplier.id}/prices`, 'POST', p, true)"
+          @add-action="(p) => mutate(`/suppliers/${selected.supplier.id}/actions`, 'POST', { ...p, owner_name: 'Nadia Chen' })"
+          @review-action="(id, status) => mutate(`/actions/${id}/review`, 'PATCH', { status })"
+        />
       </div>
     </div>
   </div>
